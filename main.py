@@ -1,7 +1,9 @@
 import os
 import sys
 
-TOK = {str(i).encode(): 1 << i for i in range(64)}
+TOK = {str(i).encode(): 1 << i for i in range(30)}
+NUM = {str(i).encode(): i for i in range(65)}
+NUMB = [str(i).encode() for i in range(64)]
 
 
 def solve_instance(masks, R, C):
@@ -15,12 +17,17 @@ def solve_instance(masks, R, C):
     """
     full = (1 << C) - 1
     col_rows = [0] * C
-    for i, m in enumerate(masks):
-        bit = 1 << i
-        while m:
-            lsb = m & -m
+    bit = 1
+    for m in masks:
+        mm = m
+        while mm:
+            lsb = mm & -mm
             col_rows[lsb.bit_length() - 1] |= bit
-            m ^= lsb
+            mm ^= lsb
+        bit <<= 1
+    for cr_ in col_rows:
+        if not cr_:
+            return None
     conflict = [0] * R
     for i, m in enumerate(masks):
         cm = 0
@@ -29,120 +36,158 @@ def solve_instance(masks, R, C):
             cm |= col_rows[lsb.bit_length() - 1]
             m ^= lsb
         conflict[i] = cm
-    cr = col_rows
-    cf = conflict
-    mk = masks
+    cr, cf, mk = col_rows, conflict, masks
+    bc = int.bit_count
 
-    def oracle(covered, allowed):
-        if covered == full:
-            return []
-        best_cands = 0
-        best_n = 100
-        mm = full ^ covered
-        while mm:
-            lsb = mm & -mm
-            cands = cr[lsb.bit_length() - 1] & allowed
-            n = cands.bit_count()
-            if n == 0:
-                return None
-            if n < best_n:
-                best_n = n
-                best_cands = cands
-                if n == 1:
+    def oracle(covered, allowed, cr=cr, cf=cf, mk=mk, full=full, bc=bc):
+        chosen = []
+        while True:
+            if covered == full:
+                return chosen
+            best_cands = 0
+            best_n = 100
+            mm = full ^ covered
+            while mm:
+                c = mm.bit_length() - 1
+                mm ^= 1 << c
+                cands = cr[c] & allowed
+                n = bc(cands)
+                if n == 0:
+                    best_n = 0
                     break
-            mm ^= lsb
-        cands = best_cands
-        while cands:
-            lsb = cands & -cands
-            r = lsb.bit_length() - 1
-            res = oracle(covered | mk[r], allowed & ~cf[r])
-            if res is not None:
-                res.append(r)
-                return res
-            cands ^= lsb
-        return None
+                if n < best_n:
+                    best_n = n
+                    best_cands = cands
+                    if n == 1:
+                        break
+            if best_n == 0:
+                return None
+            if best_n == 1:
+                r = best_cands.bit_length() - 1
+                chosen.append(r)
+                covered |= mk[r]
+                allowed &= ~cf[r]
+                continue
+            cands = best_cands
+            while cands:
+                lsb = cands & -cands
+                r = lsb.bit_length() - 1
+                res = oracle(covered | mk[r], allowed & ~cf[r])
+                if res is not None:
+                    chosen.append(r)
+                    chosen += res
+                    return chosen
+                cands ^= lsb
+            return None
 
     seen = set()
     allowed = 0
-    for i, m in enumerate(masks):
+    bit = 1
+    for m in masks:
         if m not in seen:
             seen.add(m)
-            allowed |= 1 << i
+            allowed |= bit
+        bit <<= 1
     witness = oracle(0, allowed)
     if witness is None:
         return None
-    in_wit = [False] * R
+    wit = 0
     for r in witness:
-        in_wit[r] = True
+        wit |= 1 << r
     covered = 0
     chosen = []
+    bit = 1
     for i in range(R):
         if covered == full:
             break
         m = masks[i]
-        if m & covered or not (allowed >> i) & 1:
-            continue
-        if in_wit[i]:
-            chosen.append(i)
-            covered |= m
-            allowed &= ~conflict[i]
-        else:
-            res = oracle(covered | m, allowed & ~conflict[i])
-            if res is not None:
+        if not (m & covered) and (allowed & bit):
+            if wit & bit:
                 chosen.append(i)
                 covered |= m
                 allowed &= ~conflict[i]
-                in_wit = [False] * R
-                for r in res:
-                    in_wit[r] = True
             else:
-                allowed &= ~(1 << i)
+                res = oracle(covered | m, allowed & ~conflict[i])
+                if res is not None:
+                    chosen.append(i)
+                    covered |= m
+                    allowed &= ~conflict[i]
+                    wit = 0
+                    for r in res:
+                        wit |= 1 << r
+                else:
+                    allowed &= ~bit
+        bit <<= 1
     return chosen
 
 
 def solve(data):
+    if data[:3] == b"\xef\xbb\xbf":
+        data = data[3:]
     lines = data.split(b"\n")
-    if lines and lines[0].startswith(b"\xef\xbb\xbf"):
-        lines[0] = lines[0][3:]
     pos = 0
-    while pos < len(lines) and not lines[pos].strip():
+    while not lines[pos]:
         pos += 1
     T = int(lines[pos])
     pos += 1
     out = []
     tg = TOK.__getitem__
+    ng = NUM.__getitem__
     for _ in range(T):
-        while pos < len(lines) and not lines[pos].strip():
+        while not lines[pos]:
             pos += 1
         head = lines[pos].split()
         pos += 1
-        R = int(head[0])
-        C = int(head[1])
+        R = ng(head[0])
+        C = ng(head[1])
         masks = [sum(map(tg, lines[pos + j].split())) for j in range(R)]
         pos += R
         ans = solve_instance(masks, R, C)
-        out.append("-1" if ans is None else " ".join(map(str, ans)))
-    return "\n".join(out) + "\n"
+        out.append(b"-1" if ans is None
+                   else b" ".join([NUMB[i] for i in ans]))
+    return b"\n".join(out) + b"\n"
+
+
+def run_file(inp, outp):
+    fd = os.open(inp, os.O_RDONLY)
+    chunks = []
+    while True:
+        b = os.read(fd, 1048576)
+        if not b:
+            break
+        chunks.append(b)
+    os.close(fd)
+    result = solve(b"".join(chunks))
+    try:
+        ofd = os.open(outp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    except OSError:
+        os.makedirs(os.path.dirname(outp), exist_ok=True)
+        ofd = os.open(outp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    os.write(ofd, result)
+    os.fchmod(ofd, 0o644)
+    os.close(ofd)
 
 
 def main():
-    inp = "/input"
-    if os.path.isdir(inp):
-        names = [n for n in os.listdir(inp) if n.endswith(".in")]
-        if names:
-            name = names[0]
-            with open(os.path.join(inp, name), "rb") as f:
-                data = f.read()
-            result = solve(data)
-            os.makedirs("/output", exist_ok=True)
-            out_path = os.path.join("/output", name[:-3] + ".out")
-            with open(out_path, "w") as f:
-                f.write(result)
-            os.chmod(out_path, 0o644)
-            return
+    try:
+        names = os.listdir("/input")
+    except OSError:
+        names = []
+    for n in names:
+        if n.endswith(".in"):
+            run_file("/input/" + n, "/output/" + n[:-3] + ".out")
+            os._exit(0)
+    inp = os.environ.get("MAKEFUN_INPUT_DIR")
+    outp = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    if inp and outp:
+        for n in os.listdir(inp):
+            if n.endswith(".in"):
+                run_file(os.path.join(inp, n),
+                         os.path.join(outp, n[:-3] + ".out"))
+                os._exit(0)
     data = sys.stdin.buffer.read()
     if data.strip():
-        sys.stdout.write(solve(data))
+        sys.stdout.buffer.write(solve(data))
 
 
 if __name__ == "__main__":
