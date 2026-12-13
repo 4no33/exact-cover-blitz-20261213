@@ -28,14 +28,7 @@ def solve_instance(masks, R, C):
     for cr_ in col_rows:
         if not cr_:
             return None
-    conflict = [0] * R
-    for i, m in enumerate(masks):
-        cm = 0
-        while m:
-            lsb = m & -m
-            cm |= col_rows[lsb.bit_length() - 1]
-            m ^= lsb
-        conflict[i] = cm
+    conflict = [None] * R
     cr, cf, mk = col_rows, conflict, masks
     bc = int.bit_count
 
@@ -66,13 +59,31 @@ def solve_instance(masks, R, C):
                 r = best_cands.bit_length() - 1
                 chosen.append(r)
                 covered |= mk[r]
-                allowed &= ~cf[r]
+                c = cf[r]
+                if c is None:
+                    c = 0
+                    _m = mk[r]
+                    while _m:
+                        _lsb = _m & -_m
+                        c |= cr[_lsb.bit_length() - 1]
+                        _m ^= _lsb
+                    cf[r] = c
+                allowed &= ~c
                 continue
             cands = best_cands
             while cands:
                 lsb = cands & -cands
                 r = lsb.bit_length() - 1
-                res = oracle(covered | mk[r], allowed & ~cf[r])
+                c = cf[r]
+                if c is None:
+                    c = 0
+                    _m = mk[r]
+                    while _m:
+                        _lsb = _m & -_m
+                        c |= cr[_lsb.bit_length() - 1]
+                        _m ^= _lsb
+                    cf[r] = c
+                res = oracle(covered | mk[r], allowed & ~c)
                 if res is not None:
                     chosen.append(r)
                     chosen += res
@@ -88,6 +99,16 @@ def solve_instance(masks, R, C):
             seen.add(m)
             allowed |= bit
         bit <<= 1
+    def fill(i):
+        c = 0
+        m = masks[i]
+        while m:
+            lsb = m & -m
+            c |= col_rows[lsb.bit_length() - 1]
+            m ^= lsb
+        conflict[i] = c
+        return c
+
     witness = oracle(0, allowed)
     if witness is None:
         return None
@@ -105,13 +126,13 @@ def solve_instance(masks, R, C):
             if wit & bit:
                 chosen.append(i)
                 covered |= m
-                allowed &= ~conflict[i]
+                allowed &= ~(conflict[i] if conflict[i] is not None else fill(i))
             else:
-                res = oracle(covered | m, allowed & ~conflict[i])
+                res = oracle(covered | m, allowed & ~(conflict[i] if conflict[i] is not None else fill(i)))
                 if res is not None:
                     chosen.append(i)
                     covered |= m
-                    allowed &= ~conflict[i]
+                    allowed &= ~(conflict[i] if conflict[i] is not None else fill(i))
                     wit = 0
                     for r in res:
                         wit |= 1 << r
